@@ -18,42 +18,87 @@ import { BleClient } from '@capacitor-community/bluetooth-le';
   ];
 
   var DTC_INFO = {
-    P0128: 'Coolant below thermostat regulating temperature (thermostat stuck open is the usual cause)',
-    P0100: 'Mass air flow circuit fault',
-    P0101: 'Mass air flow out of range',
-    P0105: 'Manifold pressure circuit fault',
-    P0110: 'Intake air temperature circuit fault',
+    P0016: 'Crankshaft and camshaft position signals do not match (timing or sensor fault)',
+    P0045: 'Turbo boost control solenoid circuit fault',
+    P0087: 'Fuel rail pressure too low',
+    P0088: 'Fuel rail pressure too high',
+    P0089: 'Fuel pressure regulator performance fault',
+    P0090: 'Fuel pressure regulator control circuit fault',
+    P0100: 'Air mass meter (MAF) circuit fault',
+    P0101: 'Air mass meter (MAF) reading out of range',
+    P0102: 'Air mass meter (MAF) signal too low',
+    P0103: 'Air mass meter (MAF) signal too high',
+    P0105: 'Manifold pressure sensor circuit fault',
+    P0106: 'Manifold pressure sensor out of range',
+    P0107: 'Manifold pressure sensor signal too low',
+    P0108: 'Manifold pressure sensor signal too high',
+    P0110: 'Intake air temperature sensor circuit fault',
+    P0112: 'Intake air temperature sensor signal too low',
+    P0113: 'Intake air temperature sensor signal too high',
     P0115: 'Coolant temperature sensor circuit fault',
-    P0116: 'Coolant temperature sensor out of range',
-    P0117: 'Coolant temperature sensor circuit low',
-    P0118: 'Coolant temperature sensor circuit high',
+    P0116: 'Coolant temperature sensor reading implausible',
+    P0117: 'Coolant temperature sensor signal too low',
+    P0118: 'Coolant temperature sensor signal too high',
+    P0119: 'Coolant temperature sensor intermittent fault',
+    P0120: 'Throttle or pedal position sensor circuit fault',
+    P0121: 'Throttle or pedal position sensor out of range',
+    P0122: 'Throttle or pedal position sensor signal too low',
+    P0123: 'Throttle or pedal position sensor signal too high',
+    P0128: 'Coolant not reaching normal temperature. A thermostat stuck open is the usual cause',
     P0190: 'Fuel rail pressure sensor circuit fault',
-    P0201: 'Injector circuit, cylinder 1',
-    P0202: 'Injector circuit, cylinder 2',
-    P0203: 'Injector circuit, cylinder 3',
-    P0204: 'Injector circuit, cylinder 4',
-    P0205: 'Injector circuit, cylinder 5',
-    P0206: 'Injector circuit, cylinder 6',
-    P0234: 'Turbo overboost',
+    P0191: 'Fuel rail pressure sensor out of range',
+    P0192: 'Fuel rail pressure sensor signal too low',
+    P0193: 'Fuel rail pressure sensor signal too high',
+    P0201: 'Injector circuit fault, cylinder 1',
+    P0202: 'Injector circuit fault, cylinder 2',
+    P0203: 'Injector circuit fault, cylinder 3',
+    P0204: 'Injector circuit fault, cylinder 4',
+    P0205: 'Injector circuit fault, cylinder 5',
+    P0206: 'Injector circuit fault, cylinder 6',
+    P0234: 'Turbo overboost (too much boost pressure)',
     P0235: 'Boost pressure sensor circuit fault',
-    P0299: 'Turbo underboost',
+    P0236: 'Boost pressure sensor out of range',
+    P0237: 'Boost pressure sensor signal too low',
+    P0238: 'Boost pressure sensor signal too high',
+    P0299: 'Turbo underboost (not enough boost pressure)',
     P0335: 'Crankshaft position sensor circuit fault',
+    P0336: 'Crankshaft position sensor out of range',
     P0340: 'Camshaft position sensor circuit fault',
+    P0341: 'Camshaft position sensor out of range',
     P0380: 'Glow plug circuit fault',
-    P0401: 'EGR flow insufficient',
-    P0402: 'EGR flow excessive',
-    P0403: 'EGR circuit fault',
-    P0405: 'EGR sensor circuit low',
-    P0406: 'EGR sensor circuit high',
+    P0381: 'Glow plug warning light circuit fault',
+    P0400: 'Exhaust gas recirculation (EGR) flow fault',
+    P0401: 'EGR flow too low (often a clogged valve or pipes)',
+    P0402: 'EGR flow too high',
+    P0403: 'EGR control circuit fault',
+    P0404: 'EGR control out of range',
+    P0405: 'EGR sensor signal too low',
+    P0406: 'EGR sensor signal too high',
+    P0480: 'Cooling fan control circuit fault',
     P0487: 'EGR throttle control circuit fault',
-    P0606: 'Control module processor fault',
-    P0670: 'Glow plug control module fault'
+    P0500: 'Vehicle speed sensor fault',
+    P0503: 'Vehicle speed signal intermittent',
+    P0562: 'System voltage too low (check battery and alternator)',
+    P0563: 'System voltage too high',
+    P0601: 'Engine computer memory fault',
+    P0602: 'Engine computer programming fault',
+    P0606: 'Engine computer processor fault',
+    P0670: 'Glow plug control module circuit fault',
+    P0671: 'Glow plug circuit fault, cylinder 1',
+    P0672: 'Glow plug circuit fault, cylinder 2',
+    P0673: 'Glow plug circuit fault, cylinder 3',
+    P0674: 'Glow plug circuit fault, cylinder 4',
+    P0675: 'Glow plug circuit fault, cylinder 5',
+    P0676: 'Glow plug circuit fault, cylinder 6',
+    P0700: 'Gearbox control system has stored a fault (read the gearbox module for details)',
+    U0100: 'Lost communication with the engine computer',
+    U0101: 'Lost communication with the gearbox computer'
   };
 
   var deviceId = null, svcUuid = null, notifyUuid = null, writeUuid = null, writeNoResp = false;
   var buf = '', pending = null, chain = Promise.resolve();
   var demo = false, running = false, protoNum = 0;
-  var supported = {}, vals = {}, hist = [], engineStart = null, maxTemp = null;
+  var supported = {}, vals = {}, hist = [], histories = {}, coolVerdict = null, selected = 'coolant', engineStart = null, maxTemp = null;
   var logLines = [], demoT0 = 0, wakeLock = null;
   var decoder = new TextDecoder(), encoder = new TextEncoder();
 
@@ -80,22 +125,45 @@ import { BleClient } from '@capacitor-community/bluetooth-le';
   }
 
   /* ---------- tiles ---------- */
+  var META = {};
+  PIDS.forEach(function (p) { META[p.key] = { label: p.label, unit: p.unit, d: p.d }; });
+  META.coolant.label = 'Coolant temperature';
+  META.volt = { label: 'Battery', unit: 'V', d: 1 };
+  var SHORT = { coolant: 'Coolant', rpm: 'RPM', load: 'Load', map: 'Manifold', maf: 'Air flow', iat: 'Intake air', rail: 'Fuel rail', oil: 'Oil temp' };
+  var TILE_ORDER = PIDS.map(function (p) { return p.key; }).concat(['volt']);
+
+  function histFor(key) {
+    if (key === 'coolant') return hist;
+    return histories[key] || (histories[key] = []);
+  }
   function buildTiles() {
     var wrap = $('tiles');
     wrap.innerHTML = '';
-    PIDS.forEach(function (p) {
-      if (p.key === 'coolant') return;
-      var d = document.createElement('div');
+    TILE_ORDER.forEach(function (key) {
+      var m = META[key];
+      var d = document.createElement('button');
+      d.type = 'button';
       d.className = 'tile na';
-      d.id = 'tile-' + p.key;
-      d.innerHTML = '<div class="label">' + p.label + '</div><div class="v"><span id="v-' + p.key + '">--</span><span class="u">' + p.unit + '</span></div>';
+      d.id = 'tile-' + key;
+      d.innerHTML = '<div class="label">' + (SHORT[key] || m.label) + '</div><div class="v"><span id="v-' + key + '">--</span><span class="u">' + m.unit + '</span></div>';
+      d.addEventListener('click', function () { selectKey(key, true); });
       wrap.appendChild(d);
     });
-    var bat = document.createElement('div');
-    bat.className = 'tile na';
-    bat.id = 'tile-volt';
-    bat.innerHTML = '<div class="label">Battery</div><div class="v"><span id="v-volt">--</span><span class="u">V</span></div>';
-    wrap.appendChild(bat);
+    syncTiles();
+  }
+  function syncTiles() {
+    TILE_ORDER.forEach(function (key) {
+      var t = $('tile-' + key), on = key === selected;
+      t.classList.toggle('sel', on);
+      t.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+  function selectKey(key, scroll) {
+    selected = key;
+    try { localStorage.setItem('e46sel', key); } catch (e) {}
+    syncTiles();
+    renderHero();
+    if (scroll) { try { $('hero').scrollIntoView({ block: 'start' }); } catch (e) {} }
   }
   function setVal(key, v, d) {
     vals[key] = v;
@@ -104,6 +172,47 @@ import { BleClient } from '@capacitor-community/bluetooth-le';
       el.textContent = v.toFixed(d);
       $('tile-' + key).classList.remove('na');
     }
+    if (key === 'coolant') {
+      updateCoolant(v);
+    } else {
+      var arr = histFor(key), now = Date.now();
+      arr.push({ t: now, v: v });
+      while (arr.length && arr[0].t < now - 20 * 60 * 1000) arr.shift();
+      if (key === selected) renderHero();
+    }
+  }
+  function addLine(parent, cls, text) {
+    var x = document.createElement('div'); if (cls) x.className = cls; x.textContent = text; parent.appendChild(x);
+  }
+  function renderHero() {
+    var m = META[selected], v = vals[selected], chip = $('coolChip'), vd = $('verdict');
+    $('heroLabel').textContent = m.label;
+    $('heroUnit').textContent = m.unit;
+    $('heroValue').textContent = v === undefined ? '--' : v.toFixed(m.d);
+    $('spark').setAttribute('aria-label', m.label + ' over the last 15 minutes');
+    vd.innerHTML = '';
+    if (selected === 'coolant') {
+      if (coolVerdict) {
+        chip.className = 'chip ' + coolVerdict.cls; chip.textContent = coolVerdict.label;
+        addLine(vd, '', coolVerdict.text);
+        if (coolVerdict.detail) addLine(vd, 'detail', coolVerdict.detail);
+      } else {
+        chip.className = 'chip'; chip.textContent = 'No data';
+        addLine(vd, '', 'Connect the adapter with the ignition on. Start the engine and drive for 10 minutes to check the thermostat.');
+      }
+    } else {
+      var arr = histFor(selected);
+      if (!arr.length) {
+        chip.className = 'chip'; chip.textContent = 'No data';
+        addLine(vd, '', 'No reading yet. If this stays empty, your car does not report it.');
+      } else {
+        var lo = Infinity, hi = -Infinity;
+        arr.forEach(function (p) { if (p.v < lo) lo = p.v; if (p.v > hi) hi = p.v; });
+        chip.className = 'chip ok'; chip.textContent = 'Live';
+        addLine(vd, '', 'Last 15 minutes: lowest ' + lo.toFixed(m.d) + ' ' + m.unit + ', highest ' + hi.toFixed(m.d) + ' ' + m.unit + '.');
+      }
+    }
+    drawSpark();
   }
 
   /* ---------- coolant / thermostat verdict ---------- */
@@ -114,10 +223,8 @@ import { BleClient } from '@capacitor-community/bluetooth-le';
     var cutoff = now - 20 * 60 * 1000;
     while (hist.length && hist[0].t < cutoff) hist.shift();
     if (maxTemp === null || t > maxTemp) maxTemp = t;
-    $('coolant').textContent = Math.round(t);
 
     var run = engineStart ? (now - engineStart) / 60000 : 0;
-    var chip = $('coolChip'), v = $('verdict');
     var cls, label, text, detail = '';
     if (t >= 105) {
       cls = 'bad'; label = 'Too hot';
@@ -140,34 +247,41 @@ import { BleClient } from '@capacitor-community/bluetooth-le';
       cls = 'cold'; label = 'Warming up';
       text = 'Engine running for ' + run.toFixed(0) + ' min.';
     }
-    chip.className = 'chip ' + cls;
-    chip.textContent = label;
-    v.innerHTML = '';
-    var a = document.createElement('div'); a.textContent = text; v.appendChild(a);
-    if (detail) { var b = document.createElement('div'); b.className = 'detail'; b.textContent = detail; v.appendChild(b); }
-    drawSpark();
+    coolVerdict = { cls: cls, label: label, text: text, detail: detail };
+    renderHero();
   }
   function drawSpark() {
     var c = $('spark'), dpr = window.devicePixelRatio || 1;
-    var w = c.clientWidth, h = c.clientHeight;
-    if (!w || !h) return;
-    c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
+    var w = c.clientWidth, ht = c.clientHeight;
+    if (!w || !ht) return;
+    c.width = Math.round(w * dpr); c.height = Math.round(ht * dpr);
     var g = c.getContext('2d');
-    g.scale(dpr, dpr); g.clearRect(0, 0, w, h);
-    var y = function (v) { return h - 6 - (v / 110) * (h - 12); };
-    g.fillStyle = 'rgba(74,210,149,0.14)';
-    g.fillRect(0, y(95), w, y(85) - y(95));
-    g.fillStyle = '#8d9c99'; g.font = '11px system-ui, sans-serif'; g.textAlign = 'right';
-    g.fillText('85-95 °C normal', w - 4, y(95) - 3);
-    if (hist.length < 2) return;
+    g.scale(dpr, dpr); g.clearRect(0, 0, w, ht);
+    var pts = histFor(selected), isC = selected === 'coolant', lo = 0, hi = 110;
+    if (!isC) {
+      if (pts.length) {
+        lo = Infinity; hi = -Infinity;
+        pts.forEach(function (p) { if (p.v < lo) lo = p.v; if (p.v > hi) hi = p.v; });
+        if (hi - lo < 1) { hi = lo + 1; }
+        var pad = (hi - lo) * 0.15; lo -= pad; hi += pad;
+      } else { lo = 0; hi = 1; }
+    }
+    var y = function (v) { return ht - 6 - ((v - lo) / (hi - lo)) * (ht - 12); };
+    if (isC) {
+      g.fillStyle = 'rgba(74,210,149,0.14)';
+      g.fillRect(0, y(95), w, y(85) - y(95));
+      g.fillStyle = '#8d9c99'; g.font = '11px system-ui, sans-serif'; g.textAlign = 'right';
+      g.fillText('85-95 °C normal', w - 4, y(95) - 3);
+    }
+    if (pts.length < 2) return;
     var span = 15 * 60 * 1000, now = Date.now();
     g.beginPath();
-    hist.forEach(function (p, i) {
+    pts.forEach(function (p, i) {
       var x = w - ((now - p.t) / span) * w;
       if (i === 0) g.moveTo(x, y(p.v)); else g.lineTo(x, y(p.v));
     });
     g.strokeStyle = '#ffb020'; g.lineWidth = 2; g.lineJoin = 'round'; g.stroke();
-    var last = hist[hist.length - 1];
+    var last = pts[pts.length - 1];
     g.beginPath(); g.arc(w - ((now - last.t) / span) * w, y(last.v), 4, 0, Math.PI * 2);
     g.fillStyle = '#ffb020'; g.fill();
   }
@@ -343,7 +457,8 @@ import { BleClient } from '@capacitor-community/bluetooth-le';
   }
   function startSession() {
     running = true;
-    vals = {}; hist = []; engineStart = null; maxTemp = null;
+    vals = {}; hist = []; histories = {}; coolVerdict = null; engineStart = null; maxTemp = null;
+    renderHero();
     $('btnConnect').hidden = true; $('btnDemo').hidden = true; $('btnDisc').hidden = false;
     $('btnRead').disabled = false; $('btnClear').disabled = false;
     setStatus(demo ? 'Demo data (not your car)' : 'Connected', 'on');
@@ -426,7 +541,7 @@ import { BleClient } from '@capacitor-community/bluetooth-le';
         return getPid(p.pid).then(function (b) {
           if (b && b.length) {
             var v = p.dec(b);
-            if (p.key === 'coolant') { vals.coolant = v; updateCoolant(v); } else { setVal(p.key, v, p.d); }
+            setVal(p.key, v, p.d);
           }
         }).then(one);
       }
@@ -458,8 +573,17 @@ import { BleClient } from '@capacitor-community/bluetooth-le';
       var k = document.createElement('div'); k.className = 'kind'; k.textContent = kind;
       var b = document.createElement('b'); b.textContent = name;
       var s = document.createElement('span');
-      s.textContent = DTC_INFO[name] || (name.charAt(1) === '1' ? 'BMW-specific code. Search the code with "E46 330d" for its meaning.' : 'Search this code with "E46 330d" for its meaning.');
-      d.appendChild(k); d.appendChild(b); d.appendChild(s);
+      var kindText = name.charAt(0) === 'P' && (name.charAt(1) === '1' || name.charAt(1) === '3')
+        ? 'BMW-specific code, not in the built-in list.'
+        : 'Not in the built-in list.';
+      s.textContent = DTC_INFO[name] || kindText;
+      var q = encodeURIComponent(name + ' BMW E46 330d M57');
+      var l = document.createElement('a');
+      l.href = 'https://www.google.com/search?q=' + q;
+      l.target = '_blank'; l.rel = 'noopener';
+      l.textContent = 'Search this code online';
+      l.className = 'lookup';
+      d.appendChild(k); d.appendChild(b); d.appendChild(s); d.appendChild(l);
       box.appendChild(d);
     }
     stored.forEach(function (n) { add(n, 'Stored'); });
@@ -518,6 +642,7 @@ import { BleClient } from '@capacitor-community/bluetooth-le';
   });
   window.addEventListener('resize', drawSpark);
 
+  try { var saved = localStorage.getItem('e46sel'); if (saved && META[saved]) selected = saved; } catch (e) {}
   buildTiles();
-  drawSpark();
+  renderHero();
 })();

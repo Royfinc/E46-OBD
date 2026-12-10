@@ -132,6 +132,7 @@ pre#log { margin: 0; background: var(--surface); border: 1px solid var(--line); 
 
   <div class="tabs" role="tablist">
     <button class="tab" role="tab" id="tabFaults" aria-selected="true" aria-controls="pFaults">Fault codes</button>
+    <button class="tab" role="tab" id="tabDrive" aria-selected="false" aria-controls="pDrive">Drive log</button>
     <button class="tab" role="tab" id="tabLog" aria-selected="false" aria-controls="pLog">Adapter log</button>
   </div>
 
@@ -150,6 +151,17 @@ pre#log { margin: 0; background: var(--surface); border: 1px solid var(--line); 
     <div id="mil" class="note"></div>
     <div class="codes" id="codes"></div>
     <div class="note">This reads standard engine (OBD-II) codes. BMW-specific modules such as ABS, airbags and the instrument cluster use a different protocol and are not covered yet.</div>
+  </section>
+
+  <section class="panel" id="pDrive" role="tabpanel" hidden>
+    <div class="note">The app records a reading every 3 seconds while it is connected to the car. Share the file when you get home.</div>
+    <div class="row">
+      <button class="primary" id="btnShare" disabled>Share drive log</button>
+      <button id="btnCsv" disabled>Copy CSV</button>
+      <button id="btnDriveClear" disabled>Clear</button>
+    </div>
+    <div class="banner" id="driveSummary"></div>
+    <div class="note" id="driveMsg"></div>
   </section>
 
   <section class="panel" id="pLog" role="tabpanel" hidden>

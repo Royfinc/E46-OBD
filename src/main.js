@@ -1,4 +1,6 @@
 import { BleClient } from '@capacitor-community/bluetooth-le';
+import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
+import { Share } from '@capacitor/share';
 
 (function () {
   'use strict';
@@ -98,6 +100,7 @@ import { BleClient } from '@capacitor-community/bluetooth-le';
   var deviceId = null, svcUuid = null, notifyUuid = null, writeUuid = null, writeNoResp = false;
   var buf = '', pending = null, chain = Promise.resolve();
   var demo = false, running = false, protoNum = 0;
+  var logRows = [], logTimer = null, logSaveAt = 0, logStart = 0, logDemo = false, recording = false;
   var supported = {}, vals = {}, hist = [], histories = {}, coolVerdict = null, selected = 'coolant', engineStart = null, maxTemp = null;
   var logLines = [], demoT0 = 0, wakeLock = null;
   var decoder = new TextDecoder(), encoder = new TextEncoder();
@@ -459,6 +462,7 @@ import { BleClient } from '@capacitor-community/bluetooth-le';
     running = true;
     vals = {}; hist = []; histories = {}; coolVerdict = null; engineStart = null; maxTemp = null;
     renderHero();
+    startLog();
     $('btnConnect').hidden = true; $('btnDemo').hidden = true; $('btnDisc').hidden = false;
     $('btnRead').disabled = false; $('btnClear').disabled = false;
     setStatus(demo ? 'Demo data (not your car)' : 'Connected', 'on');
@@ -508,6 +512,7 @@ import { BleClient } from '@capacitor-community/bluetooth-le';
   }
   function cleanup() {
     running = false;
+    if (recording) stopLog();
     try { if (deviceId && !demo) BleClient.disconnect(deviceId).catch(function () {}); } catch (e) {}
     try { if (wakeLock) wakeLock.release(); } catch (e) {}
     wakeLock = null;
@@ -616,14 +621,126 @@ import { BleClient } from '@capacitor-community/bluetooth-le';
     }).catch(function (e) { $('mil').textContent = 'Clear failed: ' + e.message; });
   }
 
+  /* ---------- drive log ---------- */
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  function stamp(d) {
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
+  }
+  function fileStamp(d) {
+    return d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate()) + '-' + pad2(d.getHours()) + pad2(d.getMinutes());
+  }
+  function saveLog() {
+    try { localStorage.setItem('e46log', JSON.stringify({ rows: logRows, demo: logDemo })); } catch (e) {}
+  }
+  function loadLog() {
+    try {
+      var s = localStorage.getItem('e46log');
+      if (s) { var o = JSON.parse(s); if (o && o.rows && o.rows.length) { logRows = o.rows; logDemo = !!o.demo; } }
+    } catch (e) {}
+  }
+  function startLog() {
+    logRows = []; logStart = Date.now(); logDemo = demo; recording = true;
+    clearInterval(logTimer);
+    logTimer = setInterval(sampleLog, 3000);
+    renderDrive();
+  }
+  function stopLog() {
+    recording = false; clearInterval(logTimer); logTimer = null; saveLog(); renderDrive();
+  }
+  function sampleLog() {
+    if (!running) return;
+    var row = { t: Date.now(), v: {} }, any = false;
+    TILE_ORDER.forEach(function (k) { if (vals[k] !== undefined) { row.v[k] = vals[k]; any = true; } });
+    if (!any) return;
+    logRows.push(row);
+    if (logRows.length > 7200) logRows.shift();
+    if (Date.now() - logSaveAt > 30000) { logSaveAt = Date.now(); saveLog(); }
+    if (!$('pDrive').hidden) renderDrive();
+  }
+  function buildCsv() {
+    var head = ['time', 'elapsed_s'].concat(TILE_ORDER.map(function (k) { return k + '_' + META[k].unit; }));
+    var lines = [head.join(',')];
+    var t0 = logRows.length ? logRows[0].t : 0;
+    logRows.forEach(function (r) {
+      var cells = [stamp(new Date(r.t)), Math.round((r.t - t0) / 1000)];
+      TILE_ORDER.forEach(function (k) { cells.push(r.v[k] === undefined ? '' : r.v[k].toFixed(META[k].d === 0 ? 0 : 1)); });
+      lines.push(cells.join(','));
+    });
+    return lines.join('\n');
+  }
+  function colStats(key) {
+    var first = null, last = null, max = -Infinity, min = Infinity, n = 0;
+    logRows.forEach(function (r) {
+      var v = r.v[key];
+      if (v === undefined) return;
+      if (first === null) first = v;
+      last = v; n++;
+      if (v > max) max = v; if (v < min) min = v;
+    });
+    return n ? { first: first, last: last, max: max, min: min } : null;
+  }
+  function renderDrive() {
+    var box = $('driveSummary');
+    box.innerHTML = '';
+    var has = logRows.length > 0;
+    $('btnShare').disabled = !has; $('btnCsv').disabled = !has; $('btnDriveClear').disabled = !has && !recording;
+    if (!has) {
+      addLine(box, '', recording ? 'Recording. The first sample is saved after a few seconds.' : 'No drive recorded yet. The app starts recording as soon as it connects to the car.');
+      return;
+    }
+    var first = logRows[0], last = logRows[logRows.length - 1];
+    var mins = (last.t - first.t) / 60000;
+    addLine(box, '', (recording ? 'Recording: ' : 'Saved: ') + logRows.length + ' samples over ' + mins.toFixed(1) + ' min' + (logDemo ? ' (demo data)' : '') + '.');
+    var c = colStats('coolant');
+    if (c) {
+      var t80 = null;
+      for (var i = 0; i < logRows.length; i++) { if (logRows[i].v.coolant >= 80) { t80 = (logRows[i].t - first.t) / 60000; break; } }
+      addLine(box, '', 'Coolant: started ' + Math.round(c.first) + ' °C, now ' + Math.round(c.last) + ' °C, highest ' + Math.round(c.max) + ' °C.');
+      addLine(box, '', t80 === null ? 'Coolant has not reached 80 °C yet.' : 'Coolant reached 80 °C after ' + t80.toFixed(1) + ' min.');
+    }
+    var o = colStats('oil');
+    if (o) addLine(box, '', 'Oil: started ' + Math.round(o.first) + ' °C, now ' + Math.round(o.last) + ' °C, highest ' + Math.round(o.max) + ' °C.');
+    var sp = colStats('speed');
+    if (sp) addLine(box, '', 'Top speed ' + Math.round(sp.max) + ' km/h.');
+  }
+  function driveMsg(t) { $('driveMsg').textContent = t; }
+  function copyCsv() {
+    var csv = buildCsv();
+    try {
+      navigator.clipboard.writeText(csv).then(function () { driveMsg('Copied ' + logRows.length + ' rows. Paste them into a message or note.'); },
+        function () { driveMsg('Copy was blocked. Use Share drive log instead.'); });
+    } catch (e) { driveMsg('Copy was blocked. Use Share drive log instead.'); }
+  }
+  function shareCsv() {
+    if (!logRows.length) return;
+    var name = 'e46-drive-' + fileStamp(new Date(logRows[0].t)) + '.csv';
+    driveMsg('Preparing file…');
+    Filesystem.writeFile({ path: name, data: buildCsv(), directory: Directory.Cache, encoding: Encoding.UTF8 }).then(function (r) {
+      return Share.share({ title: 'E46 drive log', text: 'E46 330d drive log', url: r.uri, dialogTitle: 'Send drive log' });
+    }).then(function () { driveMsg(''); }).catch(function (e) {
+      var m = (e && (e.message || e.errorMessage)) || String(e);
+      if (/cancel/i.test(m)) { driveMsg(''); return; }
+      log('!', 'Share failed: ' + m);
+      driveMsg('Sharing failed (' + m + '). Use Copy CSV instead.');
+    });
+  }
+
   /* ---------- UI wiring ---------- */
+  var TABS = { faults: ['tabFaults', 'pFaults'], drive: ['tabDrive', 'pDrive'], log: ['tabLog', 'pLog'] };
   function selectTab(which) {
-    var faults = which === 'faults';
-    $('tabFaults').setAttribute('aria-selected', faults); $('tabLog').setAttribute('aria-selected', !faults);
-    $('pFaults').hidden = !faults; $('pLog').hidden = faults;
+    Object.keys(TABS).forEach(function (k) {
+      var on = k === which;
+      $(TABS[k][0]).setAttribute('aria-selected', on ? 'true' : 'false');
+      $(TABS[k][1]).hidden = !on;
+    });
+    if (which === 'drive') renderDrive();
   }
   $('tabFaults').addEventListener('click', function () { selectTab('faults'); });
   $('tabLog').addEventListener('click', function () { selectTab('log'); });
+  $('tabDrive').addEventListener('click', function () { selectTab('drive'); });
+  $('btnShare').addEventListener('click', shareCsv);
+  $('btnCsv').addEventListener('click', copyCsv);
+  $('btnDriveClear').addEventListener('click', function () { logRows = []; saveLog(); driveMsg(''); renderDrive(); });
   $('btnConnect').addEventListener('click', connect);
   $('btnDemo').addEventListener('click', startDemo);
   $('btnDisc').addEventListener('click', disconnect);
@@ -643,6 +760,8 @@ import { BleClient } from '@capacitor-community/bluetooth-le';
   window.addEventListener('resize', drawSpark);
 
   try { var saved = localStorage.getItem('e46sel'); if (saved && META[saved]) selected = saved; } catch (e) {}
+  loadLog();
   buildTiles();
   renderHero();
+  renderDrive();
 })();

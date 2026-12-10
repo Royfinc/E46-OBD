@@ -1,0 +1,6 @@
+{
+  "appId": "com.e46.monitor",
+  "appName": "E46 Monitor",
+  "webDir": "www",
+  "android": { "backgroundColor": "#0e1214" }
+}

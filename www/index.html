@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>E46 330d Monitor</title>
+<style>
+/* Layout: instrument-cluster feel. One hero tile (coolant + thermostat verdict), a grid of live tiles, then Faults and Log tabs. */
+:root {
+  --bg: #0e1214;
+  --surface: #161c1f;
+  --surface-2: #1d2529;
+  --line: #28343a;
+  --text: #e8eeec;
+  --muted: #8d9c99;
+  --accent: #ffb020;
+  --accent-ink: #1a1203;
+  --ok: #4ad295;
+  --bad: #ff5a4d;
+  --cold: #5ab0ff;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.45 var(--sans);
+  padding-block: 12px 40px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  -webkit-text-size-adjust: 100%;
+}
+main { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+h1 { font-size: 18px; margin: 0; letter-spacing: .02em; }
+.sub { color: var(--muted); font-size: 12.5px; }
+header { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.status { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--line); }
+.dot.on { background: var(--ok); }
+.dot.busy { background: var(--accent); }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; }
+button {
+  font: inherit; font-weight: 600; color: var(--text); background: var(--surface-2);
+  border: 1px solid var(--line); border-radius: 8px; padding: 11px 16px; min-height: 44px; cursor: pointer;
+}
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+button.danger { background: var(--bad); color: #1c0603; border-color: var(--bad); }
+button:disabled { opacity: .45; cursor: default; }
+.banner { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; color: var(--muted); font-size: 13.5px; }
+.banner strong { color: var(--text); }
+.hero { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px; display: grid; gap: 12px; }
+.hero-top { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.label { font-size: 11.5px; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); }
+.big { font: 600 56px/1 var(--mono); font-variant-numeric: tabular-nums; }
+.big small { font-size: 20px; color: var(--muted); margin-left: 4px; }
+.chip { display: inline-block; font-size: 12.5px; font-weight: 700; padding: 4px 10px; border-radius: 999px; background: var(--surface-2); color: var(--muted); border: 1px solid var(--line); }
+.chip.ok { color: var(--ok); border-color: var(--ok); }
+.chip.warn { color: var(--accent); border-color: var(--accent); }
+.chip.bad { color: var(--bad); border-color: var(--bad); }
+.chip.cold { color: var(--cold); border-color: var(--cold); }
+#spark { width: 100%; height: 110px; display: block; }
+.verdict { font-size: 14px; color: var(--text); }
+.verdict .detail { color: var(--muted); font-size: 13px; margin-top: 2px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+.tile { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px; min-width: 0; }
+.tile .v { font: 600 26px/1.15 var(--mono); font-variant-numeric: tabular-nums; margin-top: 4px; }
+.tile .u { font-size: 12px; color: var(--muted); margin-left: 3px; font-family: var(--sans); font-weight: 400; }
+.tile.na { opacity: .35; }
+.tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--line); }
+.tab { background: none; border: none; border-bottom: 3px solid transparent; border-radius: 0; color: var(--muted); padding: 10px 14px; }
+.tab[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+.panel { display: flex; flex-direction: column; gap: 12px; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.codes { display: flex; flex-direction: column; gap: 8px; }
+.code { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; align-items: baseline; }
+.code b { font: 700 20px var(--mono); color: var(--accent); }
+.code span { min-width: 0; overflow-wrap: anywhere; }
+.code .kind { grid-column: 1 / -1; font-size: 11.5px; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); }
+.confirm { background: var(--surface); border: 1px solid var(--bad); border-radius: 8px; padding: 12px; display: grid; gap: 10px; font-size: 14px; }
+pre#log { margin: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 10px; font: 12px/1.5 var(--mono); height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); }
+.note { color: var(--muted); font-size: 13px; }
+@media (prefers-reduced-motion: no-preference) { .dot.busy { animation: pulse 1s infinite; } }
+@keyframes pulse { 50% { opacity: .35; } }
+@media (max-width: 420px) { .big { font-size: 46px; } }
+</style>
+</head>
+<body>
+</head>
+<main>
+  <header>
+    <div>
+      <h1>E46 330d Monitor</h1>
+      <div class="sub">vLinker BM+ over Bluetooth LE</div>
+    </div>
+    <div class="status"><span class="dot" id="dot"></span><span id="statusText">Not connected</span></div>
+  </header>
+
+  <div class="actions">
+    <button class="primary" id="btnConnect">Connect adapter</button>
+    <button id="btnDemo">Try demo</button>
+    <button id="btnDisc" hidden>Disconnect</button>
+  </div>
+
+  <div class="banner" id="banner" hidden></div>
+
+  <section class="hero" aria-label="Coolant temperature">
+    <div class="hero-top">
+      <div>
+        <div class="label">Coolant temperature</div>
+        <div class="big"><span id="coolant">--</span><small>°C</small></div>
+      </div>
+      <span class="chip" id="coolChip">No data</span>
+    </div>
+    <canvas id="spark" aria-label="Coolant temperature over the last 15 minutes"></canvas>
+    <div class="verdict" id="verdict">
+      Connect the adapter with the ignition on. Start the engine and drive for 10 minutes to check the thermostat.
+    </div>
+  </section>
+
+  <section class="grid" id="tiles" aria-label="Live engine data"></section>
+
+  <div class="tabs" role="tablist">
+    <button class="tab" role="tab" id="tabFaults" aria-selected="true" aria-controls="pFaults">Fault codes</button>
+    <button class="tab" role="tab" id="tabLog" aria-selected="false" aria-controls="pLog">Adapter log</button>
+  </div>
+
+  <section class="panel" id="pFaults" role="tabpanel">
+    <div class="row">
+      <button id="btnRead" disabled>Read codes</button>
+      <button id="btnClear" disabled>Clear codes…</button>
+    </div>
+    <div class="confirm" id="confirmBox" hidden>
+      <div>Clear all stored fault codes? This also erases freeze-frame data and resets the readiness monitors. A code comes back if the fault is still there. Read and note the codes first.</div>
+      <div class="row">
+        <button class="danger" id="btnClearYes">Clear codes</button>
+        <button id="btnClearNo">Cancel</button>
+      </div>
+    </div>
+    <div id="mil" class="note"></div>
+    <div class="codes" id="codes"></div>
+    <div class="note">This reads standard engine (OBD-II) codes. BMW-specific modules such as ABS, airbags and the instrument cluster use a different protocol and are not covered yet.</div>
+  </section>
+
+  <section class="panel" id="pLog" role="tabpanel" hidden>
+    <div class="row"><button id="btnCopy">Copy log</button><button id="btnWipe">Clear log</button></div>
+    <pre id="log"></pre>
+    <div class="note">If something does not connect, copy this log and send it to me.</div>
+  </section>
+</main>
+
+<script src="app.js"></script>
+
+</body>
+</html>

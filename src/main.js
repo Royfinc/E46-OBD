@@ -100,7 +100,7 @@ import { Share } from '@capacitor/share';
   var deviceId = null, svcUuid = null, notifyUuid = null, writeUuid = null, writeNoResp = false;
   var buf = '', pending = null, chain = Promise.resolve();
   var demo = false, running = false, protoNum = 0;
-  var logRows = [], logTimer = null, logSaveAt = 0, logStart = 0, logDemo = false, recording = false;
+  var drives = [], cur = null, logTimer = null, logSaveAt = 0, recording = false;
   var supported = {}, vals = {}, hist = [], histories = {}, coolVerdict = null, selected = 'coolant', engineStart = null, maxTemp = null;
   var logLines = [], demoT0 = 0, wakeLock = null;
   var decoder = new TextDecoder(), encoder = new TextEncoder();
@@ -437,7 +437,7 @@ import { Share } from '@capacitor/share';
     return Promise.resolve(best);
   }
   function initAdapter() {
-    var steps = ['ATZ', 'ATE0', 'ATL0', 'ATS0', 'ATH0', 'ATSP0'], i = 0;
+    var steps = ['ATZ', 'ATI', 'AT@1', 'ATE0', 'ATL0', 'ATS0', 'ATH0', 'ATSP0'], i = 0;
     function next() {
       if (i >= steps.length) return Promise.resolve();
       var c = steps[i++];
@@ -446,7 +446,7 @@ import { Share } from '@capacitor/share';
     return next().then(function () {
       setStatus('Finding car protocol…', 'busy');
       return send('0100', 15000);
-    }).then(function () { return send('ATDPN', 3000); }).then(function (r) {
+    }).then(function () { return send('ATDP', 3000).catch(function () {}); }).then(function () { return send('ATDPN', 3000); }).then(function (r) {
       var m = /A?([0-9A-C])/i.exec(r.replace(/[\r\n\s]/g, ''));
       protoNum = m ? parseInt(m[1], 16) : 0;
       log('i', 'Protocol number ' + protoNum);
@@ -622,6 +622,7 @@ import { Share } from '@capacitor/share';
   }
 
   /* ---------- drive log ---------- */
+  var MAX_DRIVES = 12, MAX_ROWS = 15000, MAX_DRIVE_ROWS = 7200;
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
   function stamp(d) {
     return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
@@ -629,93 +630,140 @@ import { Share } from '@capacitor/share';
   function fileStamp(d) {
     return d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate()) + '-' + pad2(d.getHours()) + pad2(d.getMinutes());
   }
+  function totalRows() { return drives.reduce(function (n, d) { return n + d.rows.length; }, 0); }
+  function trimDrives() {
+    while (drives.length > 1 && (drives.length > MAX_DRIVES || totalRows() > MAX_ROWS)) {
+      var i = drives[0] === cur ? 1 : 0;
+      drives.splice(i, 1);
+    }
+  }
   function saveLog() {
-    try { localStorage.setItem('e46log', JSON.stringify({ rows: logRows, demo: logDemo })); } catch (e) {}
+    trimDrives();
+    try {
+      var keep = drives.filter(function (d) { return !d.demo && d.rows.length; });
+      localStorage.setItem('e46drives', JSON.stringify(keep));
+    } catch (e) {}
   }
   function loadLog() {
     try {
-      var s = localStorage.getItem('e46log');
-      if (s) { var o = JSON.parse(s); if (o && o.rows && o.rows.length) { logRows = o.rows; logDemo = !!o.demo; } }
+      var s = localStorage.getItem('e46drives');
+      if (s) {
+        var arr = JSON.parse(s);
+        if (arr && arr.length) drives = arr.filter(function (d) { return d && d.rows && d.rows.length; });
+      }
     } catch (e) {}
   }
   function startLog() {
-    logRows = []; logStart = Date.now(); logDemo = demo; recording = true;
+    cur = { start: Date.now(), demo: demo, rows: [] };
+    drives.push(cur); trimDrives();
+    recording = true;
     clearInterval(logTimer);
     logTimer = setInterval(sampleLog, 3000);
     renderDrive();
   }
   function stopLog() {
-    recording = false; clearInterval(logTimer); logTimer = null; saveLog(); renderDrive();
+    recording = false; clearInterval(logTimer); logTimer = null;
+    if (cur && !cur.rows.length) drives = drives.filter(function (d) { return d !== cur; });
+    cur = null;
+    saveLog(); renderDrive();
   }
   function sampleLog() {
-    if (!running) return;
+    if (!running || !cur) return;
     var row = { t: Date.now(), v: {} }, any = false;
     TILE_ORDER.forEach(function (k) { if (vals[k] !== undefined) { row.v[k] = vals[k]; any = true; } });
     if (!any) return;
-    logRows.push(row);
-    if (logRows.length > 7200) logRows.shift();
+    cur.rows.push(row);
+    if (cur.rows.length > MAX_DRIVE_ROWS) cur.rows.shift();
     if (Date.now() - logSaveAt > 30000) { logSaveAt = Date.now(); saveLog(); }
     if (!$('pDrive').hidden) renderDrive();
   }
-  function buildCsv() {
-    var head = ['time', 'elapsed_s'].concat(TILE_ORDER.map(function (k) { return k + '_' + META[k].unit; }));
+  function buildCsv(list) {
+    var head = ['drive', 'time', 'elapsed_s'].concat(TILE_ORDER.map(function (k) { return k + '_' + META[k].unit; }));
     var lines = [head.join(',')];
-    var t0 = logRows.length ? logRows[0].t : 0;
-    logRows.forEach(function (r) {
-      var cells = [stamp(new Date(r.t)), Math.round((r.t - t0) / 1000)];
-      TILE_ORDER.forEach(function (k) { cells.push(r.v[k] === undefined ? '' : r.v[k].toFixed(META[k].d === 0 ? 0 : 1)); });
-      lines.push(cells.join(','));
+    list.forEach(function (d, i) {
+      var t0 = d.rows.length ? d.rows[0].t : 0;
+      d.rows.forEach(function (r) {
+        var cells = [i + 1, stamp(new Date(r.t)), Math.round((r.t - t0) / 1000)];
+        TILE_ORDER.forEach(function (k) { cells.push(r.v[k] === undefined ? '' : r.v[k].toFixed(META[k].d === 0 ? 0 : 1)); });
+        lines.push(cells.join(','));
+      });
     });
     return lines.join('\n');
   }
-  function colStats(key) {
-    var first = null, last = null, max = -Infinity, min = Infinity, n = 0;
-    logRows.forEach(function (r) {
+  function colStats(rows, key) {
+    var first = null, last = null, max = -Infinity, n = 0;
+    rows.forEach(function (r) {
       var v = r.v[key];
       if (v === undefined) return;
       if (first === null) first = v;
       last = v; n++;
-      if (v > max) max = v; if (v < min) min = v;
+      if (v > max) max = v;
     });
-    return n ? { first: first, last: last, max: max, min: min } : null;
+    return n ? { first: first, last: last, max: max } : null;
   }
-  function renderDrive() {
-    var box = $('driveSummary');
-    box.innerHTML = '';
-    var has = logRows.length > 0;
-    $('btnShare').disabled = !has; $('btnCsv').disabled = !has; $('btnDriveClear').disabled = !has && !recording;
-    if (!has) {
-      addLine(box, '', recording ? 'Recording. The first sample is saved after a few seconds.' : 'No drive recorded yet. The app starts recording as soon as it connects to the car.');
-      return;
-    }
-    var first = logRows[0], last = logRows[logRows.length - 1];
-    var mins = (last.t - first.t) / 60000;
-    addLine(box, '', (recording ? 'Recording: ' : 'Saved: ') + logRows.length + ' samples over ' + mins.toFixed(1) + ' min' + (logDemo ? ' (demo data)' : '') + '.');
-    var c = colStats('coolant');
+  function driveLines(d) {
+    var rows = d.rows, out = [];
+    if (!rows.length) return ['Waiting for the first sample.'];
+    var mins = (rows[rows.length - 1].t - rows[0].t) / 60000;
+    out.push(rows.length + ' samples over ' + mins.toFixed(1) + ' min.');
+    var c = colStats(rows, 'coolant');
     if (c) {
       var t80 = null;
-      for (var i = 0; i < logRows.length; i++) { if (logRows[i].v.coolant >= 80) { t80 = (logRows[i].t - first.t) / 60000; break; } }
-      addLine(box, '', 'Coolant: started ' + Math.round(c.first) + ' °C, now ' + Math.round(c.last) + ' °C, highest ' + Math.round(c.max) + ' °C.');
-      addLine(box, '', t80 === null ? 'Coolant has not reached 80 °C yet.' : 'Coolant reached 80 °C after ' + t80.toFixed(1) + ' min.');
+      for (var i = 0; i < rows.length; i++) { if (rows[i].v.coolant >= 80) { t80 = (rows[i].t - rows[0].t) / 60000; break; } }
+      out.push('Coolant ' + Math.round(c.first) + ' to ' + Math.round(c.last) + ' °C, highest ' + Math.round(c.max) + ' °C. ' + (t80 === null ? 'Never reached 80 °C.' : 'Reached 80 °C after ' + t80.toFixed(1) + ' min.'));
     }
-    var o = colStats('oil');
-    if (o) addLine(box, '', 'Oil: started ' + Math.round(o.first) + ' °C, now ' + Math.round(o.last) + ' °C, highest ' + Math.round(o.max) + ' °C.');
-    var sp = colStats('speed');
-    if (sp) addLine(box, '', 'Top speed ' + Math.round(sp.max) + ' km/h.');
+    var sp = colStats(rows, 'speed');
+    if (sp) out.push('Top speed ' + Math.round(sp.max) + ' km/h.');
+    return out;
   }
+  function withRows() { return drives.filter(function (d) { return d.rows.length; }); }
   function driveMsg(t) { $('driveMsg').textContent = t; }
-  function copyCsv() {
-    var csv = buildCsv();
-    try {
-      navigator.clipboard.writeText(csv).then(function () { driveMsg('Copied ' + logRows.length + ' rows. Paste them into a message or note.'); },
-        function () { driveMsg('Copy was blocked. Use Share drive log instead.'); });
-    } catch (e) { driveMsg('Copy was blocked. Use Share drive log instead.'); }
+  function renderDrive() {
+    var box = $('driveList');
+    box.innerHTML = '';
+    var list = withRows();
+    $('btnShareAll').disabled = !list.length;
+    $('btnClearAll').disabled = !drives.some(function (d) { return d !== cur; });
+    if (!drives.length) {
+      var e = document.createElement('div'); e.className = 'banner';
+      e.textContent = 'No drives recorded yet. The app starts recording as soon as it connects to the car, and keeps your last ' + MAX_DRIVES + ' drives.';
+      box.appendChild(e);
+      return;
+    }
+    drives.slice().reverse().forEach(function (d) {
+      var card = document.createElement('div'); card.className = 'dcard';
+      var t = document.createElement('h3');
+      t.textContent = stamp(new Date(d.start)).slice(0, 16) + (d === cur ? ' (recording)' : '') + (d.demo ? ' (demo)' : '');
+      card.appendChild(t);
+      driveLines(d).forEach(function (l) { addLine(card, 'l', l); });
+      var row = document.createElement('div'); row.className = 'row';
+      var bShare = document.createElement('button'); bShare.type = 'button'; bShare.textContent = 'Share'; bShare.disabled = !d.rows.length;
+      bShare.addEventListener('click', function () { shareDrives([d]); });
+      var bCopy = document.createElement('button'); bCopy.type = 'button'; bCopy.textContent = 'Copy CSV'; bCopy.disabled = !d.rows.length;
+      bCopy.addEventListener('click', function () { copyDrives([d]); });
+      row.appendChild(bShare); row.appendChild(bCopy);
+      if (d !== cur) {
+        var bDel = document.createElement('button'); bDel.type = 'button'; bDel.textContent = 'Delete';
+        bDel.addEventListener('click', function () { drives = drives.filter(function (x) { return x !== d; }); saveLog(); renderDrive(); });
+        row.appendChild(bDel);
+      }
+      card.appendChild(row);
+      box.appendChild(card);
+    });
   }
-  function shareCsv() {
-    if (!logRows.length) return;
-    var name = 'e46-drive-' + fileStamp(new Date(logRows[0].t)) + '.csv';
+  function copyDrives(list) {
+    var csv = buildCsv(list), n = list.reduce(function (a, d) { return a + d.rows.length; }, 0);
+    try {
+      navigator.clipboard.writeText(csv).then(function () { driveMsg('Copied ' + n + ' rows. Paste them into a message or note.'); },
+        function () { driveMsg('Copy was blocked. Use Share instead.'); });
+    } catch (e) { driveMsg('Copy was blocked. Use Share instead.'); }
+  }
+  function shareDrives(list) {
+    list = list.filter(function (d) { return d.rows.length; });
+    if (!list.length) return;
+    var name = list.length === 1 ? 'e46-drive-' + fileStamp(new Date(list[0].start)) + '.csv' : 'e46-drives-' + list.length + '-' + fileStamp(new Date()) + '.csv';
     driveMsg('Preparing file…');
-    Filesystem.writeFile({ path: name, data: buildCsv(), directory: Directory.Cache, encoding: Encoding.UTF8 }).then(function (r) {
+    Filesystem.writeFile({ path: name, data: buildCsv(list), directory: Directory.Cache, encoding: Encoding.UTF8 }).then(function (r) {
       return Share.share({ title: 'E46 drive log', text: 'E46 330d drive log', url: r.uri, dialogTitle: 'Send drive log' });
     }).then(function () { driveMsg(''); }).catch(function (e) {
       var m = (e && (e.message || e.errorMessage)) || String(e);
@@ -738,9 +786,8 @@ import { Share } from '@capacitor/share';
   $('tabFaults').addEventListener('click', function () { selectTab('faults'); });
   $('tabLog').addEventListener('click', function () { selectTab('log'); });
   $('tabDrive').addEventListener('click', function () { selectTab('drive'); });
-  $('btnShare').addEventListener('click', shareCsv);
-  $('btnCsv').addEventListener('click', copyCsv);
-  $('btnDriveClear').addEventListener('click', function () { logRows = []; saveLog(); driveMsg(''); renderDrive(); });
+  $('btnShareAll').addEventListener('click', function () { shareDrives(withRows()); });
+  $('btnClearAll').addEventListener('click', function () { drives = drives.filter(function (d) { return d === cur; }); saveLog(); driveMsg(''); renderDrive(); });
   $('btnConnect').addEventListener('click', connect);
   $('btnDemo').addEventListener('click', startDemo);
   $('btnDisc').addEventListener('click', disconnect);

@@ -86,6 +86,9 @@ button.tile:active { background: var(--surface-2); }
 .code span { min-width: 0; overflow-wrap: anywhere; }
 .code .kind { grid-column: 1 / -1; font-size: 11.5px; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); }
 .code a.lookup { grid-column: 1 / -1; color: var(--accent); font-size: 13px; padding: 6px 0; }
+.dcard { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+.dcard h3 { margin: 0; font-size: 14px; }
+.dcard .l { font-size: 13px; color: var(--muted); }
 .confirm { background: var(--surface); border: 1px solid var(--bad); border-radius: 8px; padding: 12px; display: grid; gap: 10px; font-size: 14px; }
 pre#log { margin: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 10px; font: 12px/1.5 var(--mono); height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); }
 .note { color: var(--muted); font-size: 13px; }
@@ -153,14 +156,13 @@ pre#log { margin: 0; background: var(--surface); border: 1px solid var(--line); 
   </section>
 
   <section class="panel" id="pDrive" role="tabpanel" hidden>
-    <div class="note">The app records a reading every 3 seconds while it is connected to the car. Share the file when you get home.</div>
+    <div class="note">The app records a reading every 3 seconds while it is connected to the car, and keeps each drive separately.</div>
     <div class="row">
-      <button class="primary" id="btnShare" disabled>Share drive log</button>
-      <button id="btnCsv" disabled>Copy CSV</button>
-      <button id="btnDriveClear" disabled>Clear</button>
+      <button class="primary" id="btnShareAll" disabled>Share all drives</button>
+      <button id="btnClearAll" disabled>Delete old drives</button>
     </div>
-    <div class="banner" id="driveSummary"></div>
     <div class="note" id="driveMsg"></div>
+    <div class="codes" id="driveList"></div>
   </section>
 
   <section class="panel" id="pLog" role="tabpanel" hidden>

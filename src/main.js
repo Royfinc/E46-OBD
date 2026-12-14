@@ -9,7 +9,7 @@ import { Share } from '@capacitor/share';
   var PIDS = [
     { pid: '05', key: 'coolant', label: 'Coolant', unit: '°C', dec: function (b) { return b[0] - 40; }, d: 0 },
     { pid: '0C', key: 'rpm', label: 'Engine speed', unit: 'rpm', dec: function (b) { return (b[0] * 256 + b[1]) / 4; }, d: 0 },
-    { pid: '0D', key: 'speed', label: 'Speed', unit: 'km/h', dec: function (b) { return b[0]; }, d: 0 },
+    { pid: '0D', key: 'speed', label: 'Speed', unit: 'mph', dec: function (b) { return b[0] * 0.621371; }, d: 0 },
     { pid: '04', key: 'load', label: 'Engine load', unit: '%', dec: function (b) { return b[0] * 100 / 255; }, d: 0 },
     { pid: '0F', key: 'iat', label: 'Intake air', unit: '°C', dec: function (b) { return b[0] - 40; }, d: 0 },
     { pid: '0B', key: 'map', label: 'Manifold pressure', unit: 'kPa', dec: function (b) { return b[0]; }, d: 0 },
@@ -853,7 +853,7 @@ import { Share } from '@capacitor/share';
   }
 
   /* ---------- drive log ---------- */
-  var MAX_DRIVES = 12, MAX_ROWS = 15000, MAX_DRIVE_ROWS = 7200;
+  var SPEED_CAP = 70, MAX_DRIVES = 12, MAX_ROWS = 15000, MAX_DRIVE_ROWS = 7200;
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
   function stamp(d) {
     return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
@@ -880,12 +880,23 @@ import { Share } from '@capacitor/share';
       var s = localStorage.getItem('e46drives');
       if (s) {
         var arr = JSON.parse(s);
-        if (arr && arr.length) drives = arr.filter(function (d) { return d && d.rows && d.rows.length; });
+        if (arr && arr.length) {
+          drives = arr.filter(function (d) { return d && d.rows && d.rows.length; });
+          var changed = false;
+          drives.forEach(function (d) {
+            if (d.u === 'mph') return;
+            d.rows.forEach(function (r) {
+              if (r.v.speed !== undefined) r.v.speed = Math.min(SPEED_CAP, r.v.speed * 0.621371);
+            });
+            d.u = 'mph'; changed = true;
+          });
+          if (changed) saveLog();
+        }
       }
     } catch (e) {}
   }
   function startLog() {
-    cur = { start: Date.now(), demo: demo, rows: [] };
+    cur = { start: Date.now(), demo: demo, u: 'mph', rows: [] };
     drives.push(cur); trimDrives();
     recording = true;
     clearInterval(logTimer);
@@ -904,6 +915,7 @@ import { Share } from '@capacitor/share';
     var row = { t: Date.now(), v: {} }, any = false;
     TILE_ORDER.forEach(function (k) { if (vals[k] !== undefined) { row.v[k] = vals[k]; any = true; } });
     if (!any) return;
+    if (row.v.speed !== undefined && row.v.speed > SPEED_CAP) row.v.speed = SPEED_CAP;
     cur.rows.push(row);
     if (cur.rows.length > MAX_DRIVE_ROWS) cur.rows.shift();
     if (Date.now() - logSaveAt > 30000) { logSaveAt = Date.now(); saveLog(); }
@@ -945,7 +957,7 @@ import { Share } from '@capacitor/share';
       out.push('Coolant ' + Math.round(c.first) + ' to ' + Math.round(c.last) + ' °C, highest ' + Math.round(c.max) + ' °C. ' + (t80 === null ? 'Never reached 80 °C.' : 'Reached 80 °C after ' + t80.toFixed(1) + ' min.'));
     }
     var sp = colStats(rows, 'speed');
-    if (sp) out.push('Top speed ' + Math.round(sp.max) + ' km/h.');
+    if (sp) out.push('Top speed ' + Math.round(sp.max) + ' mph.');
     return out;
   }
   function withRows() { return drives.filter(function (d) { return d.rows.length; }); }

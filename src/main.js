@@ -106,8 +106,9 @@ import { Share } from '@capacitor/share';
   var buf = '', pending = null, chain = Promise.resolve();
   var demo = false, running = false, protoNum = 0;
   var drives = [], cur = null, logTimer = null, logSaveAt = 0, recording = false;
+  var miss = {}, noDataCycles = 0, lastDataAt = 0, adapterInfo = {};
   var supported = {}, vals = {}, hist = [], histories = {}, coolVerdict = null, selected = 'coolant', engineStart = null, maxTemp = null;
-  var logLines = [], demoT0 = 0, wakeLock = null;
+  var logHead = [], logCut = false, logLines = [], demoT0 = 0, wakeLock = null;
   var decoder = new TextDecoder(), encoder = new TextEncoder();
 
   /* ---------- helpers ---------- */
@@ -115,11 +116,28 @@ import { Share } from '@capacitor/share';
   function hex2(n) { n = Math.round(n); if (n < 0) n = 0; if (n > 255) n = 255; return (n < 16 ? '0' : '') + n.toString(16).toUpperCase(); }
   function log(dir, text) {
     var line = new Date().toLocaleTimeString('en-GB') + ' ' + dir + ' ' + String(text).replace(/[\r\n]+/g, ' | ');
-    logLines.push(line);
-    if (logLines.length > 500) logLines.shift();
+    if (logHead.length < 120) { logHead.push(line); }
+    else { logLines.push(line); if (logLines.length > 350) { logLines.shift(); logCut = true; } }
     var el = $('log');
-    el.textContent = logLines.join('\n');
+    el.textContent = logText();
     el.scrollTop = el.scrollHeight;
+  }
+  function logText() {
+    var t = logHead.join('\n');
+    if (logLines.length) t += (logCut ? '\n... (middle of the log left out) ...\n' : '\n') + logLines.join('\n');
+    return t;
+  }
+  function cleanReply(r, cmd) {
+    return String(r || '').split(/[\r\n]+/).map(function (s) { return s.trim(); }).filter(function (s) { return s && s !== cmd && s !== '>'; }).join(' ');
+  }
+  function showAdapterInfo() {
+    var box = $('adapterInfo'), parts = [];
+    if (adapterInfo.id) parts.push('Adapter: ' + adapterInfo.id);
+    if (adapterInfo.desc) parts.push('Description: ' + adapterInfo.desc);
+    if (adapterInfo.proto) parts.push('Car protocol: ' + adapterInfo.proto);
+    box.hidden = !parts.length;
+    box.innerHTML = '';
+    parts.forEach(function (p) { addLine(box, '', p); });
   }
   function setStatus(text, mode) {
     $('statusText').textContent = text;
@@ -449,16 +467,20 @@ import { Share } from '@capacitor/share';
     return Promise.resolve(best);
   }
   function initAdapter() {
+    adapterInfo = {};
     var steps = ['ATZ', 'ATI', 'AT@1', 'ATE0', 'ATL0', 'ATS0', 'ATH0', 'ATSP0'], i = 0;
     function next() {
       if (i >= steps.length) return Promise.resolve();
       var c = steps[i++];
-      return send(c, c === 'ATZ' ? 4000 : 3000).catch(function (e) { log('!', e.message); }).then(function () { return sleep(60); }).then(next);
+      return send(c, c === 'ATZ' ? 4000 : 3000).then(function (r) {
+        if (c === 'ATI') adapterInfo.id = cleanReply(r, c);
+        if (c === 'AT@1') adapterInfo.desc = cleanReply(r, c);
+      }).catch(function (e) { log('!', e.message); }).then(function () { return sleep(60); }).then(next);
     }
     return next().then(function () {
       setStatus('Finding car protocol…', 'busy');
       return send('0100', 15000);
-    }).then(function () { return send('ATDP', 3000).catch(function () {}); }).then(function () { return send('ATDPN', 3000); }).then(function (r) {
+    }).then(function () { return send('ATDP', 3000).then(function (r) { adapterInfo.proto = cleanReply(r, 'ATDP'); }).catch(function () {}); }).then(function () { showAdapterInfo(); return send('ATDPN', 3000); }).then(function (r) {
       var m = /A?([0-9A-C])/i.exec(r.replace(/[\r\n\s]/g, ''));
       protoNum = m ? parseInt(m[1], 16) : 0;
       log('i', 'Protocol number ' + protoNum);
@@ -473,6 +495,7 @@ import { Share } from '@capacitor/share';
   function startSession() {
     running = true;
     vals = {}; hist = []; histories = {}; coolVerdict = null; engineStart = null; maxTemp = null;
+    miss = {}; noDataCycles = 0; lastDataAt = Date.now();
     renderHero();
     startLog();
     $('btnConnect').hidden = true; $('btnDemo').hidden = true; $('btnDisc').hidden = false;
@@ -546,11 +569,30 @@ import { Share } from '@capacitor/share';
   }
 
   /* ---------- polling ---------- */
+  function afterCycle(list, seen) {
+    var got = Object.keys(seen).length;
+    if (got) {
+      lastDataAt = Date.now();
+      if (noDataCycles >= 3 && !demo) setStatus('Connected', 'on');
+      noDataCycles = 0;
+      list.forEach(function (p) {
+        if (seen[p.pid]) { miss[p.pid] = 0; return; }
+        miss[p.pid] = (miss[p.pid] || 0) + 1;
+        if (miss[p.pid] >= 3 && supported[p.pid]) {
+          delete supported[p.pid];
+          log('i', 'The car does not answer ' + p.pid + ', so the app has stopped asking for it');
+        }
+      });
+    } else {
+      noDataCycles++;
+      if (noDataCycles === 3 && !demo) setStatus('Car not responding. Is the ignition on?', 'busy');
+    }
+  }
   function pollLoop() {
     var fails = 0;
     (function cycle() {
       if (!running) return;
-      var list = PIDS.filter(function (p) { return supported[p.pid]; }), i = 0;
+      var list = PIDS.filter(function (p) { return supported[p.pid]; }), i = 0, seen = {};
       function one() {
         if (!running) return Promise.resolve();
         if (i >= list.length) return Promise.resolve();
@@ -558,16 +600,18 @@ import { Share } from '@capacitor/share';
         return getPid(p.pid).then(function (b) {
           if (b && b.length) {
             var v = p.dec(b);
+            seen[p.pid] = true;
             setVal(p.key, v, p.d);
           }
         }).then(one);
       }
       one().then(function () {
+        afterCycle(list, seen);
         return send('ATRV', 3000).then(function (r) {
           var m = /([0-9]+\.?[0-9]*)\s*V/i.exec(r);
           if (m) setVal('volt', parseFloat(m[1]), 1);
         });
-      }).then(function () { fails = 0; return sleep(demo ? 700 : 150); })
+      }).then(function () { fails = 0; return sleep(noDataCycles >= 3 ? 1500 : (demo ? 700 : 150)); })
         .catch(function (e) {
           fails++;
           log('!', e.message);
@@ -856,6 +900,7 @@ import { Share } from '@capacitor/share';
   }
   function sampleLog() {
     if (!running || !cur) return;
+    if (Date.now() - lastDataAt > 5000) return;
     var row = { t: Date.now(), v: {} }, any = false;
     TILE_ORDER.forEach(function (k) { if (vals[k] !== undefined) { row.v[k] = vals[k]; any = true; } });
     if (!any) return;
@@ -986,9 +1031,9 @@ import { Share } from '@capacitor/share';
   $('btnClear').addEventListener('click', function () { $('confirmBox').hidden = false; });
   $('btnClearNo').addEventListener('click', function () { $('confirmBox').hidden = true; });
   $('btnClearYes').addEventListener('click', clearCodes);
-  $('btnWipe').addEventListener('click', function () { logLines = []; $('log').textContent = ''; });
+  $('btnWipe').addEventListener('click', function () { logHead = []; logLines = []; logCut = false; $('log').textContent = ''; });
   $('btnCopy').addEventListener('click', function () {
-    var text = logLines.join('\n');
+    var text = (adapterInfo.id ? 'Adapter: ' + adapterInfo.id + (adapterInfo.desc ? ' / ' + adapterInfo.desc : '') + (adapterInfo.proto ? ' / protocol ' + adapterInfo.proto : '') + '\n' : '') + logText();
     var fallback = function () {
       var r = document.createRange(); r.selectNodeContents($('log'));
       var s = window.getSelection(); s.removeAllRanges(); s.addRange(r);

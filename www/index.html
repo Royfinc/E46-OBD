@@ -76,7 +76,8 @@ button:disabled { opacity: .45; cursor: default; }
 button.tile { display: block; width: 100%; text-align: left; font: inherit; font-weight: 400; color: var(--text); cursor: pointer; min-height: 0; }
 button.tile:active { background: var(--surface-2); }
 .tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--line); }
-.tab { background: none; border: none; border-bottom: 3px solid transparent; border-radius: 0; color: var(--muted); padding: 10px 14px; }
+.tabs { overflow-x: auto; }
+.tab { background: none; border: none; border-bottom: 3px solid transparent; border-radius: 0; color: var(--muted); padding: 10px 11px; white-space: nowrap; }
 .tab[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
 .panel { display: flex; flex-direction: column; gap: 12px; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
@@ -87,7 +88,8 @@ button.tile:active { background: var(--surface-2); }
 .code .kind { grid-column: 1 / -1; font-size: 11.5px; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); }
 .code a.lookup { grid-column: 1 / -1; color: var(--accent); font-size: 13px; padding: 6px 0; }
 .dcard { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
-.dcard h3 { margin: 0; font-size: 14px; }
+.dcard h3 { margin: 0; font-size: 14px; flex: 1; min-width: 0; }
+.dcard .row { flex-wrap: nowrap; justify-content: space-between; }
 .dcard .l { font-size: 13px; color: var(--muted); }
 .confirm { background: var(--surface); border: 1px solid var(--bad); border-radius: 8px; padding: 12px; display: grid; gap: 10px; font-size: 14px; }
 pre#log { margin: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 10px; font: 12px/1.5 var(--mono); height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); }
@@ -134,6 +136,7 @@ pre#log { margin: 0; background: var(--surface); border: 1px solid var(--line); 
 
   <div class="tabs" role="tablist">
     <button class="tab" role="tab" id="tabFaults" aria-selected="true" aria-controls="pFaults">Fault codes</button>
+    <button class="tab" role="tab" id="tabHealth" aria-selected="false" aria-controls="pHealth">Health</button>
     <button class="tab" role="tab" id="tabDrive" aria-selected="false" aria-controls="pDrive">Drive log</button>
     <button class="tab" role="tab" id="tabLog" aria-selected="false" aria-controls="pLog">Adapter log</button>
   </div>
@@ -159,6 +162,12 @@ pre#log { margin: 0; background: var(--surface); border: 1px solid var(--line); 
       <div class="note" id="histMsg"></div>
     </div>
     <div class="note">This reads standard engine (OBD-II) codes. BMW-specific modules such as ABS, airbags and the instrument cluster use a different protocol and are not covered yet.</div>
+  </section>
+
+  <section class="panel" id="pHealth" role="tabpanel" hidden>
+    <div class="note" id="healthFor"></div>
+    <div class="codes" id="healthList"></div>
+    <div class="note">These checks look for patterns in your drive data and flag things worth looking at. They point to likely causes and are not a diagnosis. A garage can confirm.</div>
   </section>
 
   <section class="panel" id="pDrive" role="tabpanel" hidden>

@@ -16,7 +16,12 @@ import { Share } from '@capacitor/share';
     { pid: '10', key: 'maf', label: 'Air flow', unit: 'g/s', dec: function (b) { return (b[0] * 256 + b[1]) / 100; }, d: 1 },
     { pid: '11', key: 'throttle', label: 'Throttle', unit: '%', dec: function (b) { return b[0] * 100 / 255; }, d: 0 },
     { pid: '23', key: 'rail', label: 'Fuel rail', unit: 'kPa', dec: function (b) { return (b[0] * 256 + b[1]) * 10; }, d: 0 },
-    { pid: '5C', key: 'oil', label: 'Oil temp', unit: '°C', dec: function (b) { return b[0] - 40; }, d: 0 }
+    { pid: '5C', key: 'oil', label: 'Oil temp', unit: '°C', dec: function (b) { return b[0] - 40; }, d: 0 },
+    { pid: '46', key: 'ambient', label: 'Outside air', unit: '°C', dec: function (b) { return b[0] - 40; }, d: 0 },
+    { pid: '33', key: 'baro', label: 'Air pressure', unit: 'kPa', dec: function (b) { return b[0]; }, d: 0 },
+    { pid: '1F', key: 'runtime', label: 'Engine run time', unit: 'min', dec: function (b) { return (b[0] * 256 + b[1]) / 60; }, d: 1 },
+    { pid: '31', key: 'sinceclear', label: 'Distance since codes cleared', unit: 'km', dec: function (b) { return b[0] * 256 + b[1]; }, d: 0 },
+    { pid: '42', key: 'ecuv', label: 'ECU voltage', unit: 'V', dec: function (b) { return (b[0] * 256 + b[1]) / 1000; }, d: 1 }
   ];
 
   var DTC_INFO = {
@@ -132,8 +137,9 @@ import { Share } from '@capacitor/share';
   PIDS.forEach(function (p) { META[p.key] = { label: p.label, unit: p.unit, d: p.d }; });
   META.coolant.label = 'Coolant temperature';
   META.volt = { label: 'Battery', unit: 'V', d: 1 };
-  var SHORT = { coolant: 'Coolant', rpm: 'RPM', load: 'Load', map: 'Manifold', maf: 'Air flow', iat: 'Intake air', rail: 'Fuel rail', oil: 'Oil temp' };
-  var TILE_ORDER = PIDS.map(function (p) { return p.key; }).concat(['volt']);
+  META.boost = { label: 'Boost (above outside air pressure)', unit: 'kPa', d: 0 };
+  var SHORT = { coolant: 'Coolant', rpm: 'RPM', load: 'Load', map: 'Manifold', maf: 'Air flow', iat: 'Intake air', rail: 'Fuel rail', oil: 'Oil temp', ambient: 'Outside', baro: 'Air pressure', runtime: 'Run time', sinceclear: 'Since clear', ecuv: 'ECU volts', boost: 'Boost' };
+  var TILE_ORDER = PIDS.map(function (p) { return p.key; }).concat(['volt', 'boost']);
 
   function histFor(key) {
     if (key === 'coolant') return hist;
@@ -183,6 +189,7 @@ import { Share } from '@capacitor/share';
       while (arr.length && arr[0].t < now - 20 * 60 * 1000) arr.shift();
       if (key === selected) renderHero();
     }
+    if ((key === 'map' || key === 'baro') && vals.map !== undefined && vals.baro !== undefined) setVal('boost', vals.map - vals.baro, 0);
   }
   function addLine(parent, cls, text) {
     var x = document.createElement('div'); if (cls) x.className = cls; x.textContent = text; parent.appendChild(x);
@@ -334,6 +341,11 @@ import { Share } from '@capacitor/share';
       '0110': '41 10 02 BC',
       '0111': '41 11 2F',
       '0123': '41 23 0A 8C',
+      '0146': '41 46 3C',
+      '0133': '41 33 65',
+      '011F': '41 1F 00 3C',
+      '0131': '41 31 00 64',
+      '0142': '41 42 37 CF',
       '015C': '41 5C ' + hex2(Math.min(75, 20 + t * 0.8) + 40),
       '0101': '41 01 81 07 E5 00',
       '03': '43 01 01 28 00 00 00 00',
@@ -668,6 +680,134 @@ import { Share } from '@capacitor/share';
     } catch (e) { $('histMsg').textContent = 'Copy was blocked on this phone.'; }
   }
 
+  /* ---------- health report ---------- */
+  function seriesOf(rows, key) { return rows.map(function (r) { return r.v[key]; }).filter(function (v) { return v !== undefined; }); }
+  function sorted(a) { return a.slice().sort(function (x, y) { return x - y; }); }
+  function pct(a, p) { if (!a.length) return null; var s = sorted(a); return s[Math.min(s.length - 1, Math.floor(p * (s.length - 1) + 0.5))]; }
+  function median(a) { return pct(a, 0.5); }
+  function maxOf(a) { return a.length ? Math.max.apply(null, a) : null; }
+  function spanMin(rows) { return rows.length ? (rows[rows.length - 1].t - rows[0].t) / 60000 : 0; }
+  function pickDrive() {
+    for (var i = drives.length - 1; i >= 0; i--) { if (drives[i].rows.length >= 20) return i; }
+    return -1;
+  }
+  function prevDrives(idx) {
+    var out = [];
+    for (var i = idx - 1; i >= 0 && out.length < 4; i--) { if (drives[i].rows.length >= 20 && !drives[i].demo) out.push(drives[i]); }
+    return out;
+  }
+  function chkWarm(rows, prev) {
+    var T = 'Warm-up and thermostat', c = seriesOf(rows, 'coolant'), mins = spanMin(rows);
+    if (!c.length) return { level: 'none', title: T, text: 'No coolant readings in this drive.' };
+    var mx = maxOf(c), amb = median(seriesOf(rows, 'ambient'));
+    var cold = amb !== null && amb < 8 ? ' It was ' + Math.round(amb) + ' °C outside, which slows warm-up, but not by this much.' : '';
+    var hist = prev.map(function (d) { var m = maxOf(seriesOf(d.rows, 'coolant')); return m === null ? null : Math.round(m); }).filter(function (x) { return x !== null; });
+    var trend = hist.length ? ' Highest coolant in earlier drives: ' + hist.join(', ') + ' °C.' : '';
+    if (mx >= 105) return { level: 'bad', title: T, text: 'Coolant reached ' + Math.round(mx) + ' °C. That is too hot. Stop and let it cool, then check the coolant level and the cooling fan before driving again.' + trend };
+    if (mx >= 85) return { level: 'ok', title: T, text: 'Reached ' + Math.round(mx) + ' °C. Normal working temperature is about 85 to 95 °C.' + trend };
+    if (mins < 6) return { level: 'none', title: T, text: 'This drive was only ' + mins.toFixed(0) + ' min. The engine needs about 10 minutes of driving to judge the thermostat.' };
+    if (mx < 70 && mins >= 8) return { level: 'bad', title: T, text: 'The engine only reached ' + Math.round(mx) + ' °C in ' + mins.toFixed(0) + ' min, including faster driving. This points to a thermostat stuck open. Replace it, and check the coolant level at the same time.' + cold + trend };
+    return { level: 'watch', title: T, text: 'Reached ' + Math.round(mx) + ' °C in ' + mins.toFixed(0) + ' min, a bit under the normal 85 to 95 °C. Cold weather and short drives can cause this. If it stays low on a long steady drive, the thermostat needs replacing.' + trend };
+  }
+  function chkCharge(rows, prev) {
+    var T = 'Battery and charging';
+    var run = rows.filter(function (r) { return r.v.rpm > 500 && r.v.volt !== undefined; }).map(function (r) { return r.v.volt; });
+    if (run.length < 10) return { level: 'none', title: T, text: 'Not enough readings with the engine running.' };
+    var m = median(run);
+    var hist = prev.map(function (d) { var v = median(d.rows.filter(function (r) { return r.v.rpm > 500 && r.v.volt !== undefined; }).map(function (r) { return r.v.volt; })); return v === null ? null : v.toFixed(1); }).filter(function (x) { return x !== null; });
+    var trend = hist.length ? ' Earlier drives: ' + hist.join(', ') + ' V.' : '';
+    if (m < 13.2) return { level: 'bad', title: T, text: 'Charging voltage with the engine running is ' + m.toFixed(1) + ' V, which is low. Check the alternator, the drive belt and the battery connections, and have the battery tested.' + trend };
+    if (m < 13.7) return { level: 'watch', title: T, text: 'Charging voltage is ' + m.toFixed(1) + ' V, a little low. The normal range is about 13.8 to 14.5 V. Keep an eye on it and have the battery and alternator tested.' + trend };
+    if (m > 14.9) return { level: 'bad', title: T, text: 'Charging voltage is ' + m.toFixed(1) + ' V, which is too high and can damage the battery. The alternator regulator may be faulty.' + trend };
+    return { level: 'ok', title: T, text: 'Charging voltage is ' + m.toFixed(1) + ' V with the engine running, which is healthy.' + trend };
+  }
+  function chkIdle(rows) {
+    var T = 'Idle smoothness';
+    var idle = rows.filter(function (r) { return r.v.speed === 0 && r.v.rpm >= 500 && r.v.rpm <= 1100; }).map(function (r) { return r.v.rpm; });
+    if (idle.length < 10) return { level: 'none', title: T, text: 'Not enough time idling in this drive to judge it.' };
+    var med = median(idle), spread = pct(idle, 0.9) - pct(idle, 0.1);
+    if (spread > 200) return { level: 'bad', title: T, text: 'Idle speed is unsteady (typically ' + Math.round(med) + ' rpm, swinging by about ' + Math.round(spread) + ' rpm). Look at the EGR valve, injectors and air leaks in the intake.' };
+    if (spread > 100) return { level: 'watch', title: T, text: 'Idle speed varies a little more than expected (typically ' + Math.round(med) + ' rpm, swinging by about ' + Math.round(spread) + ' rpm). Worth watching. A sticky EGR valve or dirty air flow meter are common causes.' };
+    return { level: 'ok', title: T, text: 'Idle is steady at about ' + Math.round(med) + ' rpm.' };
+  }
+  function chkAir(rows) {
+    var T = 'Air flow at idle';
+    var idle = rows.filter(function (r) { return r.v.speed === 0 && r.v.rpm >= 600 && r.v.rpm <= 1000 && r.v.maf !== undefined; });
+    if (idle.length < 10) return { level: 'none', title: T, text: 'Not enough idling with air flow readings to judge it.' };
+    var maf = median(idle.map(function (r) { return r.v.maf; })), rpm = median(idle.map(function (r) { return r.v.rpm; }));
+    var ratio = maf / (rpm * 0.027);
+    if (ratio < 0.45) return { level: 'bad', title: T, text: 'Air flow at idle is ' + maf.toFixed(1) + ' g/s, well under the ' + (rpm * 0.027).toFixed(0) + ' g/s I would expect for this engine. Suspect a dirty or failing air flow meter, an intake leak, or an EGR valve stuck open.' };
+    if (ratio < 0.6) return { level: 'watch', title: T, text: 'Air flow at idle is ' + maf.toFixed(1) + ' g/s, lower than the roughly ' + (rpm * 0.027).toFixed(0) + ' g/s I would expect. An EGR valve that stays open or a tired air flow meter can cause this.' };
+    return { level: 'ok', title: T, text: 'Air flow at idle is ' + maf.toFixed(1) + ' g/s, in line with what this engine should draw.' };
+  }
+  function chkBoost(rows) {
+    var T = 'Turbo boost under load';
+    var full = rows.filter(function (r) { return r.v.load >= 85 && r.v.rpm >= 1800 && r.v.map !== undefined; });
+    if (full.length < 2) return { level: 'none', title: T, text: 'No hard acceleration in this drive. A firm pull in a gear, only where it is safe and legal, gives the turbo a proper test.' };
+    var peak = maxOf(full.map(function (r) { return r.v.map; }));
+    var baro = median(seriesOf(rows, 'baro')); if (baro === null) baro = 101;
+    var bar = ((peak - baro) / 100).toFixed(1);
+    if (peak < 170) return { level: 'bad', title: T, text: 'Peak manifold pressure at full load was only ' + Math.round(peak) + ' kPa (about ' + bar + ' bar of boost). That is low. Check the boost hoses and intercooler for leaks and the turbo actuator.' };
+    if (peak < 200) return { level: 'watch', title: T, text: 'Peak manifold pressure at full load was ' + Math.round(peak) + ' kPa (about ' + bar + ' bar of boost), a little low. Check the boost pipes and clamps for leaks.' };
+    if (peak > 300) return { level: 'watch', title: T, text: 'Peak manifold pressure was ' + Math.round(peak) + ' kPa (about ' + bar + ' bar), which is high. Have the turbo control checked.' };
+    return { level: 'ok', title: T, text: 'Peak manifold pressure at full load was ' + Math.round(peak) + ' kPa (about ' + bar + ' bar of boost), which looks healthy.' };
+  }
+  function chkIat(rows) {
+    var T = 'Intake air temperature sensor';
+    var s = seriesOf(rows, 'iat');
+    if (s.length < 40 || spanMin(rows) < 5) return { level: 'none', title: T, text: 'Not enough readings to judge the sensor.' };
+    if (maxOf(s) === Math.min.apply(null, s)) return { level: 'watch', title: T, text: 'The intake air temperature reads exactly ' + Math.round(s[0]) + ' °C for the whole drive, which cannot be right. The sensor or its wiring may be faulty. It is a small job but can upset how the engine runs.' };
+    return { level: 'ok', title: T, text: 'The intake air temperature changes as expected.' };
+  }
+  function chkLink(rows) {
+    var T = 'Adapter connection';
+    var gaps = 0, longest = 0;
+    for (var i = 1; i < rows.length; i++) { var g = (rows[i].t - rows[i - 1].t) / 1000; if (g > 20) { gaps++; if (g > longest) longest = g; } }
+    if (gaps) return { level: 'watch', title: T, text: 'Readings stopped ' + gaps + (gaps === 1 ? ' time' : ' times') + ' (longest ' + Math.round(longest) + ' s). Make sure the adapter is pushed fully into the socket, and that the phone is not putting the app to sleep.' };
+    return { level: 'ok', title: T, text: 'No gaps in the readings.' };
+  }
+  function chkCodes() {
+    var T = 'Fault codes';
+    var last = null;
+    for (var i = codeLog.length - 1; i >= 0; i--) { if (codeLog[i].kind === 'read' && !codeLog[i].demo) { last = codeLog[i]; break; } }
+    if (!last) return { level: 'none', title: T, text: 'No fault codes have been read yet. Open the Fault codes tab and tap Read codes.' };
+    var when = stamp(new Date(last.t)).slice(0, 16);
+    var names = (last.stored || []).concat(last.pend || []);
+    if (!names.length) return { level: 'ok', title: T, text: 'No fault codes at the last read (' + when + ').' };
+    return { level: 'bad', title: T, text: 'At the last read (' + when + '): ' + names.map(function (n) { return n + (DTC_INFO[n] ? ' (' + DTC_INFO[n] + ')' : ''); }).join('; ') + '.' };
+  }
+  function renderHealth() {
+    var box = $('healthList'), info = $('healthFor');
+    box.innerHTML = '';
+    var idx = pickDrive();
+    var results = [];
+    if (idx < 0) {
+      info.textContent = 'No drive with enough data yet. Drive for a few minutes with the app connected and the report appears here.';
+      results.push(chkCodes());
+    } else {
+      var d = drives[idx], rows = d.rows, prev = prevDrives(idx);
+      info.textContent = 'Based on the drive of ' + stamp(new Date(d.start)).slice(0, 16) + ' (' + spanMin(rows).toFixed(0) + ' min' + (d.demo ? ', demo data' : '') + (d === cur ? ', still recording' : '') + ')' + (prev.length ? ' and ' + prev.length + ' earlier drive' + (prev.length === 1 ? '' : 's') + ' for comparison.' : '.');
+      results = [chkCodes(), chkWarm(rows, prev), chkCharge(rows, prev), chkIdle(rows), chkAir(rows), chkBoost(rows), chkIat(rows), chkLink(rows)];
+    }
+    var bad = results.filter(function (r) { return r.level === 'bad'; }), watch = results.filter(function (r) { return r.level === 'watch'; });
+    var sum = document.createElement('div'); sum.className = 'dcard';
+    var sh = document.createElement('h3'); sh.textContent = 'Summary'; sum.appendChild(sh);
+    if (!bad.length && !watch.length) addLine(sum, 'l', results.some(function (r) { return r.level === 'ok'; }) ? 'Nothing needs attention from this drive.' : 'Not enough data yet.');
+    bad.forEach(function (r) { addLine(sum, 'l', 'Needs fixing: ' + r.title); });
+    watch.forEach(function (r) { addLine(sum, 'l', 'Keep an eye on: ' + r.title); });
+    box.appendChild(sum);
+    var LABEL = { ok: 'OK', watch: 'Watch', bad: 'Fix', none: 'No data' }, CHIP = { ok: 'ok', watch: 'warn', bad: 'bad', none: '' };
+    results.forEach(function (r) {
+      var c = document.createElement('div'); c.className = 'dcard';
+      var top = document.createElement('div'); top.className = 'row';
+      var t = document.createElement('h3'); t.textContent = r.title;
+      var chip = document.createElement('span'); chip.className = 'chip ' + CHIP[r.level]; chip.textContent = LABEL[r.level];
+      top.appendChild(t); top.appendChild(chip); c.appendChild(top);
+      addLine(c, 'l', r.text);
+      box.appendChild(c);
+    });
+  }
+
   /* ---------- drive log ---------- */
   var MAX_DRIVES = 12, MAX_ROWS = 15000, MAX_DRIVE_ROWS = 7200;
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
@@ -821,7 +961,7 @@ import { Share } from '@capacitor/share';
   }
 
   /* ---------- UI wiring ---------- */
-  var TABS = { faults: ['tabFaults', 'pFaults'], drive: ['tabDrive', 'pDrive'], log: ['tabLog', 'pLog'] };
+  var TABS = { faults: ['tabFaults', 'pFaults'], health: ['tabHealth', 'pHealth'], drive: ['tabDrive', 'pDrive'], log: ['tabLog', 'pLog'] };
   function selectTab(which) {
     Object.keys(TABS).forEach(function (k) {
       var on = k === which;
@@ -829,10 +969,12 @@ import { Share } from '@capacitor/share';
       $(TABS[k][1]).hidden = !on;
     });
     if (which === 'drive') renderDrive();
+    if (which === 'health') renderHealth();
   }
   $('tabFaults').addEventListener('click', function () { selectTab('faults'); });
   $('tabLog').addEventListener('click', function () { selectTab('log'); });
   $('tabDrive').addEventListener('click', function () { selectTab('drive'); });
+  $('tabHealth').addEventListener('click', function () { selectTab('health'); });
   $('btnHistCopy').addEventListener('click', copyCodeLog);
   $('btnHistClear').addEventListener('click', function () { codeLog = []; saveCodeLog(); $('histMsg').textContent = ''; renderCodeLog(); });
   $('btnShareAll').addEventListener('click', function () { shareDrives(withRows()); });

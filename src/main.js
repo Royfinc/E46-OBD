@@ -609,7 +609,7 @@ import { Share } from '@capacitor/share';
       }
       return send('03', 8000);
     }).then(function (r) { stored = parseDtcs(r, 0x43); return send('07', 8000); })
-      .then(function (r) { pend = parseDtcs(r, 0x47).filter(function (n) { return stored.indexOf(n) < 0; }); renderCodes(stored, pend, mil); })
+      .then(function (r) { pend = parseDtcs(r, 0x47).filter(function (n) { return stored.indexOf(n) < 0; }); renderCodes(stored, pend, mil); lastRead = { stored: stored, pend: pend }; addCodeEntry('read', stored, pend); })
       .catch(function (e) { log('!', e.message); $('mil').textContent = 'Could not read codes: ' + e.message; })
       .then(function () { $('btnRead').disabled = !running; });
   }
@@ -618,7 +618,54 @@ import { Share } from '@capacitor/share';
     send('04', 8000).then(function (r) {
       $('mil').textContent = /44/.test(r) ? 'Codes cleared. Tap Read codes to check what comes back.' : 'The car did not confirm the clear. Reply was: ' + r.trim();
       $('codes').innerHTML = '';
+      if (/44/.test(r)) { addCodeEntry('cleared', lastRead ? lastRead.stored : null, lastRead ? lastRead.pend : null); lastRead = null; }
     }).catch(function (e) { $('mil').textContent = 'Clear failed: ' + e.message; });
+  }
+
+  /* ---------- code history ---------- */
+  var codeLog = [], lastRead = null;
+  function loadCodeLog() {
+    try { var s = localStorage.getItem('e46codes'); if (s) { var a = JSON.parse(s); if (a && a.length) codeLog = a; } } catch (e) {}
+  }
+  function saveCodeLog() {
+    try { localStorage.setItem('e46codes', JSON.stringify(codeLog.filter(function (x) { return !x.demo; }))); } catch (e) {}
+  }
+  function addCodeEntry(kind, stored, pend) {
+    codeLog.push({ t: Date.now(), kind: kind, stored: stored, pend: pend, demo: demo });
+    if (codeLog.length > 50) codeLog.shift();
+    saveCodeLog(); renderCodeLog();
+  }
+  function entryText(en) {
+    var when = stamp(new Date(en.t)).slice(0, 16);
+    var parts = [];
+    function list(arr, label) {
+      (arr || []).forEach(function (n) { parts.push(n + ' (' + label + ')' + (DTC_INFO[n] ? ' ' + DTC_INFO[n] : '')); });
+    }
+    list(en.stored, 'stored'); list(en.pend, 'pending');
+    var what;
+    if (en.kind === 'cleared') {
+      what = en.stored === null ? 'Codes cleared (none were read first)' : 'Codes cleared. Before clearing: ' + (parts.length ? parts.join('; ') : 'none');
+    } else {
+      what = 'Read: ' + (parts.length ? parts.join('; ') : 'no fault codes');
+    }
+    return when + (en.demo ? ' (demo)' : '') + '  ' + what;
+  }
+  function renderCodeLog() {
+    var wrap = $('codeHistory'), box = $('codeHistList');
+    wrap.hidden = !codeLog.length;
+    box.innerHTML = '';
+    codeLog.slice().reverse().forEach(function (en) {
+      var d = document.createElement('div'); d.className = 'dcard';
+      var t = document.createElement('div'); t.className = 'l'; t.textContent = entryText(en);
+      d.appendChild(t); box.appendChild(d);
+    });
+  }
+  function copyCodeLog() {
+    var text = codeLog.slice().reverse().map(entryText).join('\n');
+    try {
+      navigator.clipboard.writeText(text).then(function () { $('histMsg').textContent = 'Copied. Paste it into a message.'; },
+        function () { $('histMsg').textContent = 'Copy was blocked on this phone.'; });
+    } catch (e) { $('histMsg').textContent = 'Copy was blocked on this phone.'; }
   }
 
   /* ---------- drive log ---------- */
@@ -786,6 +833,8 @@ import { Share } from '@capacitor/share';
   $('tabFaults').addEventListener('click', function () { selectTab('faults'); });
   $('tabLog').addEventListener('click', function () { selectTab('log'); });
   $('tabDrive').addEventListener('click', function () { selectTab('drive'); });
+  $('btnHistCopy').addEventListener('click', copyCodeLog);
+  $('btnHistClear').addEventListener('click', function () { codeLog = []; saveCodeLog(); $('histMsg').textContent = ''; renderCodeLog(); });
   $('btnShareAll').addEventListener('click', function () { shareDrives(withRows()); });
   $('btnClearAll').addEventListener('click', function () { drives = drives.filter(function (d) { return d === cur; }); saveLog(); driveMsg(''); renderDrive(); });
   $('btnConnect').addEventListener('click', connect);
@@ -808,6 +857,8 @@ import { Share } from '@capacitor/share';
 
   try { var saved = localStorage.getItem('e46sel'); if (saved && META[saved]) selected = saved; } catch (e) {}
   loadLog();
+  loadCodeLog();
+  renderCodeLog();
   buildTiles();
   renderHero();
   renderDrive();

@@ -152,6 +152,12 @@ pre#log { margin: 0; background: var(--surface); border: 1px solid var(--line); 
     </div>
     <div id="mil" class="note"></div>
     <div class="codes" id="codes"></div>
+    <div id="codeHistory" hidden>
+      <div class="label">Code history</div>
+      <div class="codes" id="codeHistList"></div>
+      <div class="row"><button id="btnHistCopy">Copy history</button><button id="btnHistClear">Delete history</button></div>
+      <div class="note" id="histMsg"></div>
+    </div>
     <div class="note">This reads standard engine (OBD-II) codes. BMW-specific modules such as ABS, airbags and the instrument cluster use a different protocol and are not covered yet.</div>
   </section>
 

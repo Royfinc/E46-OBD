@@ -149,6 +149,11 @@ import { Share } from '@capacitor/share';
     var box = $('adapterInfo'), parts = [];
     if (adapterInfo.id) parts.push('Adapter: ' + adapterInfo.id);
     if (adapterInfo.desc) parts.push('Description: ' + adapterInfo.desc);
+    if (adapterInfo.serial) parts.push('Device ID: ' + adapterInfo.serial);
+    if (adapterInfo.sti !== undefined) {
+      var stn = adapterInfo.sti === '?' || adapterInfo.sti === '' || /NO DATA|ERROR/i.test(adapterInfo.sti);
+      parts.push('STN chip commands: ' + (stn ? 'not supported (plain ELM327 style adapter)' : 'reply "' + adapterInfo.sti + '"'));
+    }
     if (adapterInfo.proto) parts.push('Car protocol: ' + adapterInfo.proto);
     box.hidden = !parts.length;
     box.innerHTML = '';
@@ -495,13 +500,16 @@ import { Share } from '@capacitor/share';
   }
   function initAdapter() {
     adapterInfo = {};
-    var steps = ['ATZ', 'ATI', 'AT@1', 'ATE0', 'ATL0', 'ATS0', 'ATH0', 'ATSP0'], i = 0;
+    var steps = ['ATZ', 'ATI', 'AT@1', 'AT@2', 'STI', 'STDI', 'ATE0', 'ATL0', 'ATS0', 'ATH0', 'ATSP0'], i = 0;
     function next() {
       if (i >= steps.length) return Promise.resolve();
       var c = steps[i++];
       return send(c, c === 'ATZ' ? 4000 : 3000).then(function (r) {
         if (c === 'ATI') adapterInfo.id = cleanReply(r, c);
         if (c === 'AT@1') adapterInfo.desc = cleanReply(r, c);
+        if (c === 'AT@2') adapterInfo.serial = cleanReply(r, c);
+        if (c === 'STI') adapterInfo.sti = cleanReply(r, c);
+        if (c === 'STDI') adapterInfo.stdi = cleanReply(r, c);
       }).catch(function (e) { log('!', e.message); }).then(function () { return sleep(60); }).then(next);
     }
     return next().then(function () {
@@ -1074,7 +1082,7 @@ import { Share } from '@capacitor/share';
   $('btnClearYes').addEventListener('click', clearCodes);
   $('btnWipe').addEventListener('click', function () { logHead = []; logLines = []; logCut = false; $('log').textContent = ''; });
   $('btnCopy').addEventListener('click', function () {
-    var text = (adapterInfo.id ? 'Adapter: ' + adapterInfo.id + (adapterInfo.desc ? ' / ' + adapterInfo.desc : '') + (adapterInfo.proto ? ' / protocol ' + adapterInfo.proto : '') + '\n' : '') + logText();
+    var text = (adapterInfo.id ? 'Adapter: ' + adapterInfo.id + (adapterInfo.desc ? ' / ' + adapterInfo.desc : '') + (adapterInfo.proto ? ' / protocol ' + adapterInfo.proto : '') + (adapterInfo.serial ? ' / id ' + adapterInfo.serial : '') + (adapterInfo.sti !== undefined ? ' / STI ' + adapterInfo.sti : '') + '\n' : '') + logText();
     var fallback = function () {
       var r = document.createRange(); r.selectNodeContents($('log'));
       var s = window.getSelection(); s.removeAllRanges(); s.addRange(r);

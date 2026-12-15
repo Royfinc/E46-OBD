@@ -800,7 +800,7 @@ import { Share } from '@capacitor/share';
     var T = 'Intake air temperature sensor';
     var s = seriesOf(rows, 'iat');
     if (s.length < 40 || spanMin(rows) < 5) return { level: 'none', title: T, text: 'Not enough readings to judge the sensor.' };
-    if (maxOf(s) === Math.min.apply(null, s)) return { level: 'watch', title: T, text: 'The intake air temperature reads exactly ' + Math.round(s[0]) + ' °C for the whole drive, which cannot be right. The sensor or its wiring may be faulty. It is a small job but can upset how the engine runs.' };
+    if (maxOf(s) - Math.min.apply(null, s) <= 1) return { level: 'watch', title: T, text: 'The intake air temperature stays at about ' + Math.round(median(s)) + ' °C for the whole drive, which cannot be right. The sensor or its wiring may be faulty. It is a small job but can upset how the engine runs.' };
     return { level: 'ok', title: T, text: 'The intake air temperature changes as expected.' };
   }
   function chkLink(rows) {

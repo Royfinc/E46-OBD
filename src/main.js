@@ -427,6 +427,16 @@ import { Share } from '@capacitor/share';
       return null;
     });
   }
+  function getPidAll(pid) {
+    return send('01' + pid).then(function (resp) {
+      var want = parseInt(pid, 16), ls = responseLines(resp), out = [];
+      for (var i = 0; i < ls.length; i++) {
+        var b = lineBytes(ls[i]);
+        if (b && b[0] === 0x41 && b[1] === want) out.push(b.slice(2));
+      }
+      return out;
+    });
+  }
   function dtcName(b1, b2) {
     return ['P', 'C', 'B', 'U'][b1 >> 6] + ((b1 >> 4) & 3) + (b1 & 15).toString(16).toUpperCase() + hex2(b2);
   }
@@ -458,8 +468,10 @@ import { Share } from '@capacitor/share';
     function step() {
       if (idx >= bases.length) return Promise.resolve();
       var base = bases[idx++], start = parseInt(base, 16);
-      return getPid(base).then(function (b) {
-        if (!b || b.length < 4) return;
+      return getPidAll(base).then(function (all) {
+        var b = [0, 0, 0, 0], ok = false;
+        all.forEach(function (x) { if (x.length >= 4) { ok = true; for (var k = 0; k < 4; k++) b[k] |= x[k]; } });
+        if (!ok) return;
         var mask = ((b[0] * 16777216) + (b[1] << 16) + (b[2] << 8) + b[3]);
         for (var i = 0; i < 32; i++) {
           if (Math.floor(mask / Math.pow(2, 31 - i)) % 2 === 1) supported[hex2(start + i + 1)] = true;

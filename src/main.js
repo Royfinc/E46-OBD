@@ -130,6 +130,21 @@ import { Share } from '@capacitor/share';
   function cleanReply(r, cmd) {
     return String(r || '').split(/[\r\n]+/).map(function (s) { return s.trim(); }).filter(function (s) { return s && s !== cmd && s !== '>'; }).join(' ');
   }
+  function saveAdapterLog() {
+    try { localStorage.setItem('e46adapter', JSON.stringify({ info: adapterInfo, head: logHead, when: Date.now() })); } catch (e) {}
+  }
+  function loadAdapterLog() {
+    try {
+      var s = localStorage.getItem('e46adapter');
+      if (!s) return;
+      var o = JSON.parse(s);
+      if (o && o.head && o.head.length) {
+        logHead = o.head; adapterInfo = o.info || {};
+        $('log').textContent = '(saved from the last time you connected)\n' + logText();
+        showAdapterInfo();
+      }
+    } catch (e) {}
+  }
   function showAdapterInfo() {
     var box = $('adapterInfo'), parts = [];
     if (adapterInfo.id) parts.push('Adapter: ' + adapterInfo.id);
@@ -490,6 +505,7 @@ import { Share } from '@capacitor/share';
         log('i', 'Could not read supported list, trying all');
         PIDS.forEach(function (p) { supported[p.pid] = true; });
       }
+      saveAdapterLog();
     });
   }
   function startSession() {
@@ -506,6 +522,7 @@ import { Share } from '@capacitor/share';
   }
   function connect() {
     demo = false;
+    logHead = []; logLines = []; logCut = false; $('log').textContent = '';
     setStatus('Choose your adapter…', 'busy');
     BleClient.initialize({ androidNeverForLocation: true }).then(function () {
       return BleClient.requestDevice({});
@@ -1056,6 +1073,7 @@ import { Share } from '@capacitor/share';
 
   try { var saved = localStorage.getItem('e46sel'); if (saved && META[saved]) selected = saved; } catch (e) {}
   loadLog();
+  loadAdapterLog();
   loadCodeLog();
   renderCodeLog();
   buildTiles();
